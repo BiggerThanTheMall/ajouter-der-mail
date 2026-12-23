@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Modulr - Liaison DER 2026 Popup Exacte
 // @namespace    http://tampermonkey.net/
-// @version      8.4
+// @version      8.5
 // @description  Ajoute le DER vérifié depuis le dossier LTOA et contrôle sa présence dans les pièces jointes.
 // @author       le goat
 // @match        https://courtage.modulr.fr/fr/scripts/documents/documents_send.php*
@@ -20,8 +20,16 @@
         return nodes.length === 1 ? nodes[0] : null;
     };
     const isDer = s => /\bDER[\s_.-]*2026\b/i.test(s) && /\bpdf\b/i.test(s);
+    function attachmentsList() {
+        const area=unique(document,'#form_document #docs_list');
+        if (!area) return null;
+        // La commande fait partie de la zone de dépôt. Seule la liste de fichiers fait foi.
+        const list=unique(area,'#attachments_list');
+        if (list) return list;
+        return area.querySelector('.email_attachment_drop_buttons,#btn-der-2026-sequence') ? null : area;
+    }
     const attached = () => {
-        const list = unique(document,'#form_document #docs_list');
+        const list = attachmentsList();
         return !!list && (/\bDER[\s_.-]*2026\b/i.test(list.textContent) ||
             [...list.querySelectorAll('[title]')].some(n => isDer(n.title)));
     };
@@ -59,8 +67,8 @@
     async function add(btn,trigger) {
         if (busy || uncertain || attached() || document.querySelector('#pop_up form') || unique(document,opener) !== trigger) return;
         busy = btn.disabled = true;
-        const list = unique(document,'#form_document #docs_list');
-        const check = () => btn.isConnected && trigger.isConnected && list && list === unique(document,'#form_document #docs_list');
+        const list = attachmentsList();
+        const check = () => btn.isConnected && trigger.isConnected && list && list === attachmentsList();
         try {
             if (!check()) throw Error();
             btn.textContent = 'Recherche du DER…';
@@ -107,7 +115,7 @@
     function mount() {
         const trigger = unique(document,opener);
         const old = document.getElementById('btn-der-2026-sequence');
-        if (old && old.nextElementSibling === trigger && trigger) {
+        if (old && old.nextElementSibling === trigger && trigger && attachmentsList()) {
             if (!busy && !uncertain) {
                 const present = attached();
                 if (old.disabled !== present) old.disabled = present;
@@ -117,7 +125,7 @@
             return;
         }
         old?.remove();
-        if (!trigger || !unique(document,'#form_document #docs_list')) return;
+        if (!trigger || !attachmentsList()) return;
         const btn = document.createElement('button');
         btn.id = 'btn-der-2026-sequence';
         btn.type = 'button';
