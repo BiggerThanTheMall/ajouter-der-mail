@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Modulr - Liaison DER 2026 Popup Exacte
 // @namespace    http://tampermonkey.net/
-// @version      8.3
+// @version      8.4
 // @description  Ajoute le DER vérifié depuis le dossier LTOA et contrôle sa présence dans les pièces jointes.
 // @author       le goat
 // @match        https://courtage.modulr.fr/fr/scripts/documents/documents_send.php*
@@ -30,7 +30,8 @@
         return new Promise((resolve,reject) => {
             const start = Date.now();
             function tick() {
-                const value = read();
+                let value;
+                try { value = read(); } catch (reason) { reject(reason); return; }
                 if (value) resolve(value);
                 else if (Date.now()-start > 5000) reject(new Error('Délai dépassé'));
                 else setTimeout(tick,100);
@@ -38,6 +39,23 @@
             tick();
         });
     }
+    async function choose(list, field, labelOK, current) {
+        const label = field.closest('label.ms-label');
+        const wrapper = list.nextElementSibling;
+        if (label) {
+            if (!wrapper?.contains(label) || !labelOK(label.textContent.trim()) ||
+                label.querySelectorAll('input').length !== 1) throw Error();
+            if (!label.getClientRects().length) {
+                const open = unique(wrapper,'button.ms-choice');
+                if (!current() || !open || open.disabled) throw Error();
+                open.click();
+                await waitFor(() => current() && label.getClientRects().length);
+            }
+        }
+        if (!current() || !field.isConnected || field.disabled || list.disabled) throw Error();
+        if (!field.checked) (label || field).click();
+    }
+
     async function add(btn,trigger) {
         if (busy || uncertain || attached() || document.querySelector('#pop_up form') || unique(document,opener) !== trigger) return;
         busy = btn.disabled = true;
@@ -53,21 +71,23 @@
             const option = unique(folder,'option[value="7"]');
             if (!current() || !option || option.disabled || option.textContent.trim().toUpperCase() !== 'LTOA') throw Error();
             if (folder.value !== '7') {
-                const dropdown = folder.nextElementSibling?.querySelector('button.ms-choice');
-                dropdown?.click();
                 const radio = await waitFor(() => unique(popup,'input[type="radio"][name="selectItemfolder_id"][value="7"]'));
-                if (!current() || radio.disabled) throw Error();
-                radio.click();
+                await choose(folder, radio, label => label.toUpperCase()==='LTOA', current);
+                await waitFor(() => current() && folder.value === '7');
             }
             const doc = await waitFor(() => unique(popup,'select[name="documents_ids[]"] option[value="51851"]'));
             const box = await waitFor(() => unique(popup,'input[type="checkbox"][value="51851"]'));
             const valid = () => current() && folder.isConnected && folder.value === '7' && popup.contains(doc) &&
                 !doc.disabled && isDer(doc.textContent) && popup.contains(box) && !box.disabled && !attached();
             if (!valid() || [...popup.querySelectorAll('select[name="documents_ids[]"] option')].some(o => o.selected && o !== doc)) throw Error();
-            if (!box.checked) box.click();
+            const docs = doc.closest('select');
+            if (!docs || docs !== unique(popup,'select[name="documents_ids[]"]')) throw Error();
+            if (!box.checked) await choose(docs, box, isDer, valid);
+            await waitFor(() => valid() && box.checked && doc.selected);
             const submit = unique(popup,'button[type="submit"]');
             const selected = [...popup.querySelectorAll('select[name="documents_ids[]"] option')].filter(o => o.selected);
             if (!valid() || !box.checked || selected.length !== 1 || selected[0] !== doc ||
+                [...popup.querySelectorAll('input[type="checkbox"]')].some(other => other !== box && other.checked) ||
                 !submit || submit.disabled || submit.closest('form') !== popup) throw Error();
             // The email form itself must never be submitted by this shortcut.
             uncertain = true;
